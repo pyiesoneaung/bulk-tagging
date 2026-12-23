@@ -1,0 +1,162 @@
+name: Bulk tagging (Terraform + bash)
+
+# PR        -> terraform plan (read-only plan role) + tagging dry-run
+# Dispatch  -> terraform apply + tagging test|yes, ONLY from main,
+#              ONLY through the protected `prod` environment.
+# Terraform provisions identities; scripts/tag_multi.sh does the tagging
+# (Terraform cannot tag arbitrary existing resources - see README).
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - "scripts/**"
+      - "arns.txt"
+      - ".github/workflows/tagging.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Tagging mode: test = first batch (max 20), yes = all"
+        type: choice
+        options: [test, yes]
+        default: test
+        required: true
+      tags:
+        description: "Tags, comma-separated, no spaces"
+        type: string
+        default: "Environment=prod,Owner=platform"
+        required: true
+      arns_file:
+        description: "ARN list path in repo"
+        type: string
+        default: "arns.txt"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tagging-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.9.8"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  plan:
+    name: Plan + dry-run (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # assume plan role via OIDC
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS (plan role, read-only)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform fmt
+        working-directory: terraform
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init
+        working-directory: terraform
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: Terraform validate
+        working-directory: terraform
+        run: terraform validate
+
+      - name: Checkov scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform
+          framework: terraform
+          quiet: true
+
+      - name: Terraform plan
+        working-directory: terraform
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Tagging dry-run (tags nothing)
+        env:
+          TAG_MODE: dry
+          TAGS: ${{ vars.TAGS || 'Environment=prod,Owner=platform' }}
+          ARNS_FILE: arns.txt
+          OUTPUT_DIR: tagging-output
+        run: ./scripts/tag_multi.sh
+
+  apply:
+    name: Apply + tag (main, prod environment)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: prod # required reviewers + main-only branch policy (README)
+    permissions:
+      contents: read
+      id-token: write # assume apply role via OIDC
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS (apply role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform fmt
+        working-directory: terraform
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init
+        working-directory: terraform
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: Terraform validate
+        working-directory: terraform
+        run: terraform validate
+
+      - name: Terraform plan
+        working-directory: terraform
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Terraform apply (saved plan)
+        working-directory: terraform
+        run: terraform apply -input=false tfplan
+
+      - name: Bulk tagging (${{ inputs.mode }})
+        env:
+          TAG_MODE: ${{ inputs.mode }}
+          TAGS: ${{ inputs.tags }}
+          ARNS_FILE: ${{ inputs.arns_file }}
+          OUTPUT_DIR: tagging-output
+        run: ./scripts/tag_multi.sh
+
+      - name: Upload backup + failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tagging-backup-${{ github.run_id }}
+          path: tagging-output/
+          if-no-files-found: ignore
+          retention-days: 30
+
