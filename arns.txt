@@ -1,0 +1,25 @@
+# Sample ARNs — replace with your real ARNs, one per line.
+# Multi-account: ARNs from many accounts in one file.
+# Current account = tagged direct. Other accounts = TaggingRole assumed.
+# Account + region are read from each ARN. IAM = global (us-east-1),
+# S3 bucket = no account/region, handled once in the current account.
+# Replace 111111111111 with your current account, 222222222222 / 333333333333
+# with your other accounts.
+
+# --- Current account: security group (multi-region) + EC2 ---
+arn:aws:ec2:us-east-1:111111111111:security-group/sg-0123456789abcdef0
+arn:aws:ec2:eu-west-1:111111111111:security-group/sg-0abcdef1234567890
+arn:aws:ec2:us-east-1:111111111111:instance/i-0123456789abcdef0
+# --- Current account: IAM user and role (iam tag-user / tag-role) ---
+arn:aws:iam::111111111111:user/example-user
+arn:aws:iam::111111111111:role/example-role
+# --- S3 bucket (global, current account) ---
+arn:aws:s3:::my-example-bucket
+# --- Other account 222222222222 ---
+arn:aws:ec2:us-west-2:222222222222:security-group/sg-01112223334445556
+arn:aws:ec2:ap-southeast-2:222222222222:instance/i-0fedcba9876543210
+arn:aws:iam::222222222222:user/example-user
+arn:aws:iam::222222222222:role/example-role
+# --- Other account 333333333333 ---
+arn:aws:ec2:eu-central-1:333333333333:security-group/sg-0aaaabbbbccccdddd
+arn:aws:iam::333333333333:role/example-role

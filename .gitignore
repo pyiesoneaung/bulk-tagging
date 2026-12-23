@@ -1,0 +1,7 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+tagging-output/
+tag-backup-*.jsonl
+tag-failures-*.log
